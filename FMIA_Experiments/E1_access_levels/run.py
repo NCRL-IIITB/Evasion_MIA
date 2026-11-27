@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import config  # noqa: E402
+from fmia import EVASION_VERSION  # noqa: E402
 from fmia.utils import EXIT_PAUSED, fmt_s, load_json, log, save_json, set_log_file, time_left  # noqa: E402
 
 ON_KAGGLE = os.path.isdir("/kaggle/working")
@@ -71,7 +72,7 @@ def code_version():
 def worker(args, plan, res):
     import torch
     from fmia.data import load_dataset
-    from fmia.signals import evaluate_evasion, extract_signals
+    from fmia.signals import evaluate_evasion, evaluate_evasion_strong, extract_signals
     from fmia.train import train_model
 
     if args.worker == "attack":
@@ -103,10 +104,23 @@ def worker(args, plan, res):
         log(f"signals {mid}: {len(probes)} probes, sources {list(src)}")
         if not os.path.exists(out):
             extract_signals(mdir, ds, probes, src, out, device, dconf.get("extract_bs", 500))
-        keep = plan.keep_mask(mid, ds.n_pop)
-        ev = evaluate_evasion(mdir, ds, keep, dconf.get("evasion_eps", [2, 8]),
-                              dconf.get("robust_eps", 8), device, bs=dconf.get("extract_bs", 500))
-        save_json(os.path.join(res, "evasion", f"{mid}.json"), ev)
+        evp = os.path.join(res, "evasion", f"{mid}.json")
+        ev = load_json(evp)
+        if not ev:
+            keep = plan.keep_mask(mid, ds.n_pop)
+            ev = evaluate_evasion(mdir, ds, keep, dconf.get("evasion_eps", [2, 8]),
+                                  dconf.get("robust_eps", 8), device, bs=dconf.get("extract_bs", 500))
+            save_json(evp, ev)
+        if ev.get("version", 1) < EVASION_VERSION:
+            fam = plan.evasion_source_family(m["dataset"])
+            src_dirs = [os.path.join(res, "models", s["model_id"]) for s in plan.sources_of(fam)] if fam else []
+            log(f"evasion (strong) {mid}: PGD-50 x2, FGSM, transfer from {fam}")
+            ev["strong"] = evaluate_evasion_strong(mdir, ds, src_dirs, dconf.get("robust_eps", 8), device,
+                                                   n=dconf.get("n_strong", 1000),
+                                                   bs=min(250, dconf.get("extract_bs", 500)))
+            ev["strong"]["transfer_src"] = fam
+            ev["version"] = EVASION_VERSION
+            save_json(evp, ev)
         sys.exit(0)
     raise SystemExit(f"unknown worker task {args.worker}")
 
@@ -118,8 +132,10 @@ def is_done(res, task):
     if kind == "train":
         return os.path.exists(os.path.join(res, "models", mid, "meta.json"))
     if kind == "sig":
-        return (os.path.exists(os.path.join(res, "signals", f"{mid}.npz")) and
-                os.path.exists(os.path.join(res, "evasion", f"{mid}.json")))
+        if not os.path.exists(os.path.join(res, "signals", f"{mid}.npz")):
+            return False
+        ev = load_json(os.path.join(res, "evasion", f"{mid}.json"))
+        return bool(ev) and ev.get("version", 1) >= EVASION_VERSION
     return False
 
 

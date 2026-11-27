@@ -2,6 +2,33 @@
 
 **Question.** Does CF-MIA beat the existing attacks for every victim architecture and on a harder dataset, for standard and adversarially trained victims?
 
+## v2 re-run: ε sweep, CF-MIA v2, stronger evasion
+
+**New models (96):** N-FGSM at ε = 2, 4, 16 /255 (8 models each, no surrogates) for CIFAR-10
+WRN-16-4 and VGG-11 and CIFAR-100 ResNet-18 and WRN-16-4 (`*_at2`, `*_at4`, `*_at16`; the existing
+`*_at` is ε = 8).  **New settings:** 20 `SW_*` ε-sweep settings (same attacker for every ε of an
+architecture: 7 references, standard + ε = 8 surrogates).
+**Expected time:** two sessions (~10 h training and probing, ~1.5 h strong evasion, ~1 h attacks).
+
+**How to re-run (same Kaggle account as the first run):**
+
+1. The updated code must be on GitHub (the notebook clones `main`), or upload this folder as a Kaggle Dataset.
+2. Open this experiment's notebook.  **Add Input → Your Work → Notebooks →** this notebook, and pick the
+   version whose output says **COMPLETE** (the full run, not the smoke test).  The run copies that output
+   (`results_E2_cifar_models`) and reuses every trained model and cached signal in it.
+3. Keep `SMOKE = False` and `PARTIAL = False`, then **Save Version → Save & Run All (Commit)**.
+4. If `STATUS.md` says *NOT FINISHED*, attach the newest version's output the same way and Save Version again.
+5. When `STATUS.md` says **COMPLETE**, download the output.  New in `summary/`: `REPORT.md` §4 (CF-MIA
+   against every existing attack, per target), §5 (ε sweeps, with figures `sweep_*.png`), `sweep.csv`,
+   `evasion.csv` (per-model evasion, fit and member/non-member numbers).
+
+What every v2 run does on top of the first run: (a) adds stronger and black-box evasion to every model
+(PGD-50 with 2 restarts, FGSM, transfer PGD-10 from standard surrogates; a few minutes per model), and
+(b) re-scores every attack with the v2 suite: CF-MIA v2 (calibrated confidence, population-ratio and
+fluctuation features, gradient-boosted combiner), its ablations (`cfmia_conf_*` = without fluctuation,
+`cfmia_fl_*` = fluctuation only) and three equal-query-budget baselines (LiRA offline and RMIA
+online/offline over the same 18 augmented queries).
+
 ## Design
 
 | Dataset | Architectures | Recipes | Models per family |

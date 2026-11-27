@@ -86,11 +86,26 @@ class Plan:
     def probe_source_families(self, dataset):
         return probe_sources(self.probes.get(dataset, []))
 
+    def evasion_source_family(self, dataset):
+        """Standard-trained family whose surrogate (source) models craft transfer evasion:
+        DATASETS[ds]["transfer_src"], else the first standard family of the dataset with sources."""
+        f = self.datasets[dataset].get("transfer_src")
+        if f:
+            return f
+        for fam in self.families.values():
+            if fam["dataset"] == dataset and fam.get("n_sources", 0) > 0 and \
+                    train_params({"train": dict(self.train_default, **fam.get("train", {}))})["method"] == "std":
+                return fam["name"]
+        return None
+
     def signal_deps(self, model_id):
-        """Models whose weights are needed to extract this model's signals."""
+        """Models whose weights are needed to extract this model's signals and evasion metrics."""
         ds = self.models[model_id]["dataset"]
         deps = [model_id]
-        for f in self.probe_source_families(ds):
+        fams = set(self.probe_source_families(ds))
+        if self.evasion_source_family(ds):
+            fams.add(self.evasion_source_family(ds))
+        for f in sorted(fams):
             deps += [m["model_id"] for m in self.sources_of(f)]
         return deps
 

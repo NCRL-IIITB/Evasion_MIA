@@ -214,6 +214,58 @@ def extract_signals(model_dir, ds, probes, source_dirs, out_path, device, bs, am
 
 # ─── evasion and robust-overfitting diagnostics ───────────────────────────────
 
+def evaluate_evasion_strong(model_dir, ds, src_dirs, eps, device, n=1000, bs=250, steps=50, restarts=2,
+                            amp=True):
+    """Stronger and black-box evasion on a fixed test subset of n images at the robust ε:
+    white-box PGD-`steps` with `restarts` random restarts (an image counts as robust only if
+    it survives every restart), single-step FGSM, and transfer PGD-10 crafted on the
+    standard surrogates `src_dirs`.  FGSM or transfer beating PGD signals gradient masking."""
+    from .train import task_metric
+    ml = ds.multilabel
+    model = load_model(model_dir, ds, device)
+    srcs = [load_model(d, ds, device) for d in src_dirs]
+    idx = np.sort(np.random.default_rng(0).choice(len(ds.x_test), min(n, len(ds.x_test)), replace=False))
+    t = torch.from_numpy(idx)
+    xu, yy = ds.x_test[t], ds.y_test[t]
+    z_clean = predict_logits(model, xu, device, bs)
+    e = eps / 255
+
+    def logits(x):
+        with torch.no_grad(), adv.amp_ctx(device, amp):
+            return model(channels_last(x)).float()
+
+    def run(attack):
+        zs = []
+        for i in range(0, len(xu), bs):
+            x = to_float(xu[i:i + bs].to(device))
+            y = yy[i:i + bs].to(device)
+            zs.append(attack(x, y).cpu())
+        z = torch.cat(zs)
+        flip = ((z > 0) != (z_clean > 0)).float().mean() if ml else (z.argmax(1) != z_clean.argmax(1)).float().mean()
+        return {"metric": task_metric(z, yy, ml), "flip_rate": float(flip)}
+
+    def pgd_restarts(x, y):
+        best_z = best_l = None
+        for r in range(restarts):
+            gen = torch.Generator(device=x.device).manual_seed(1000 + r)
+            z = logits(adv.pgd(model, x, y, ml, e, steps, random_start=True, amp=amp, generator=gen))
+            l = adv.per_example_loss(z, y, ml)
+            if best_z is None:
+                best_z, best_l = z, l
+            else:
+                worse = l > best_l
+                best_z = torch.where(worse[:, None], z, best_z)
+                best_l = torch.maximum(l, best_l)
+        return best_z
+
+    out = {"n": int(len(idx)), "eps": eps, "clean": task_metric(z_clean, yy, ml),
+           "fgsm": run(lambda x, y: logits(adv.fgsm(x, adv.input_grad(model, x, y, ml, amp), e))),
+           f"pgd{steps}x{restarts}": run(pgd_restarts)}
+    if srcs:
+        out["transfer_pgd10"] = run(lambda x, y: logits(adv.pgd(srcs, x, y, ml, e, 10, random_start=True, amp=amp)))
+    return out
+
+
 def evaluate_evasion(model_dir, ds, keep, eps_list, robust_eps, device, bs=500, n_gap=2000,
                      pgd_steps=10, amp=True):
     """Clean / FGSM / PGD performance on the test split, and the member vs non-member

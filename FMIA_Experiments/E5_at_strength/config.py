@@ -13,12 +13,15 @@ with references of its own recipe (GB, recipe known) and with standard reference
 EXPERIMENT = "E5_at_strength"
 DESCRIPTION = """
 **E5 — adversarial-training strength.** CIFAR-10, ResNet-18.  Standard training vs N-FGSM
-adversarial training at ε ∈ {2, 4, 8, 16}/255, PGD-5 at 8/255 and TRADES (β = 6, 5 steps) at
-8/255.  Transfer probes come from standard surrogates only (defence-agnostic attacker).
+adversarial training at ε ∈ {1, 2, 4, 6, 8, 12, 16}/255, TRADES (β = 6, 5 steps) at
+ε ∈ {2, 4, 8}/255 and PGD-5 at 8/255.  Transfer probes come from standard surrogates only
+(defence-agnostic attacker).  Every grey-box point uses 7 reference models of its own recipe
+(TRADES/PGD families: 5), so the leakage curve compares like with like.
 """
 
 DATASETS = {
-    "cifar10": dict(n_pop=None, n_test=None, extract_bs=500, evasion_eps=[2, 8], robust_eps=8),
+    "cifar10": dict(n_pop=None, n_test=None, extract_bs=500, evasion_eps=[2, 8], robust_eps=8,
+                    transfer_src="std", n_strong=1000),
 }
 
 TRAIN = dict(epochs=50, batch=256, lr=0.1, wd=5e-4, aug=True)
@@ -34,6 +37,14 @@ FAMILIES = [
          n_models=6, priority=1),
     dict(name="trades8", dataset="cifar10", arch="resnet18",
          train=dict(method="trades", eps=8, steps=5, beta=6.0), n_models=6, priority=1),
+    # v2 (ε sweep): finer N-FGSM grid and a TRADES curve.  Existing families above are reused as they are.
+    dict(name="nfgsm1", dataset="cifar10", arch="resnet18", train=dict(method="nfgsm", eps=1), n_models=8),
+    dict(name="nfgsm6", dataset="cifar10", arch="resnet18", train=dict(method="nfgsm", eps=6), n_models=8),
+    dict(name="nfgsm12", dataset="cifar10", arch="resnet18", train=dict(method="nfgsm", eps=12), n_models=8),
+    dict(name="trades2", dataset="cifar10", arch="resnet18",
+         train=dict(method="trades", eps=2, steps=5, beta=6.0), n_models=6, priority=1),
+    dict(name="trades4", dataset="cifar10", arch="resnet18",
+         train=dict(method="trades", eps=4, steps=5, beta=6.0), n_models=6, priority=1),
 ]
 
 PROBES = {
@@ -67,4 +78,13 @@ def _settings():
 
 SETTINGS = _settings()
 SMOKE = dict(n_pop=1500, n_test=500, epochs=2, max_models=5)
-REPORT = {"tradeoff_settings": [f"GB_{f['name']}" for f in FAMILIES]}
+NFGSM_EPS = [1, 2, 4, 6, 8, 12, 16]
+REPORT = {
+    "tradeoff_settings": [f"GB_{f['name']}" for f in FAMILIES],
+    "sweeps": [
+        dict(title="CIFAR-10 ResNet-18, N-FGSM",
+             points=[(0, "std", "GB_std")] + [(e, f"nfgsm{e}", f"GB_nfgsm{e}") for e in NFGSM_EPS]),
+        dict(title="CIFAR-10 ResNet-18, TRADES",
+             points=[(0, "std", "GB_std")] + [(e, f"trades{e}", f"GB_trades{e}") for e in (2, 4, 8)]),
+    ],
+}

@@ -2,6 +2,30 @@
 
 **Question.** Which design choices make a fluctuation attack strong? This experiment gives the evidence that the gain comes from fluctuation and not from extra features or extra queries.
 
+## v2 re-run: ε sweep, CF-MIA v2, stronger evasion
+
+**New models:** none.
+**Expected time:** one session, about 2–3 h (30 min strong evasion on GPU, the rest attacks on CPU).
+
+**How to re-run (same Kaggle account as the first run):**
+
+1. The updated code must be on GitHub (the notebook clones `main`), or upload this folder as a Kaggle Dataset.
+2. Open this experiment's notebook.  **Add Input → Your Work → Notebooks →** this notebook, and pick the
+   version whose output says **COMPLETE** (the full run, not the smoke test).  The run copies that output
+   (`results_E4_fluctuation_variants`) and reuses every trained model and cached signal in it.
+3. Keep `SMOKE = False` and `PARTIAL = False`, then **Save Version → Save & Run All (Commit)**.
+4. If `STATUS.md` says *NOT FINISHED*, attach the newest version's output the same way and Save Version again.
+5. When `STATUS.md` says **COMPLETE**, download the output.  New in `summary/`: `REPORT.md` §4 (CF-MIA
+   against every existing attack, per target), §5 (ε sweeps, with figures `sweep_*.png`), `sweep.csv`,
+   `evasion.csv` (per-model evasion, fit and member/non-member numbers).
+
+What every v2 run does on top of the first run: (a) adds stronger and black-box evasion to every model
+(PGD-50 with 2 restarts, FGSM, transfer PGD-10 from standard surrogates; a few minutes per model), and
+(b) re-scores every attack with the v2 suite: CF-MIA v2 (calibrated confidence, population-ratio and
+fluctuation features, gradient-boosted combiner), its ablations (`cfmia_conf_*` = without fluctuation,
+`cfmia_fl_*` = fluctuation only) and three equal-query-budget baselines (LiRA offline and RMIA
+online/offline over the same 18 augmented queries).
+
 ## Design
 
 CIFAR-10, ResNet-18 standard (`r18_std`) and N-FGSM ε = 8/255 (`r18_at`). There are 20 models per family: 2 sources plus 18 targets/references. Every model is probed with 36 probes:

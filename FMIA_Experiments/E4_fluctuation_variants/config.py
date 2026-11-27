@@ -19,7 +19,8 @@ use, so each row isolates one design choice of the fluctuation attack.
 """
 
 DATASETS = {
-    "cifar10": dict(n_pop=None, n_test=None, extract_bs=500, evasion_eps=[2, 8], robust_eps=8),
+    "cifar10": dict(n_pop=None, n_test=None, extract_bs=500, evasion_eps=[2, 8], robust_eps=8,
+                    transfer_src="r18_std", n_strong=1000),
 }
 
 TRAIN = dict(epochs=50, batch=256, lr=0.1, wd=5e-4, aug=True)

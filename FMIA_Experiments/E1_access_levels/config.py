@@ -25,7 +25,8 @@ references (`mix_*`).  White-box attackers probe the victim with its own gradien
 """
 
 DATASETS = {
-    "cifar10": dict(n_pop=None, n_test=None, extract_bs=500, evasion_eps=[2, 8], robust_eps=8),
+    "cifar10": dict(n_pop=None, n_test=None, extract_bs=500, evasion_eps=[2, 8], robust_eps=8,
+                    transfer_src="r18_std", n_strong=1000),
 }
 
 TRAIN = dict(epochs=50, batch=256, lr=0.1, wd=5e-4, aug=True)
@@ -81,7 +82,7 @@ def _settings():
 
 SETTINGS = _settings()
 for _s in SETTINGS:
-    _s["n_targets"] = 4
+    _s["n_targets"] = 6          # v2: 6 targets per setting (was 4) for tighter error bars
 
 SMOKE = dict(n_pop=1500, n_test=500, epochs=2, max_models=5)
 REPORT = {}

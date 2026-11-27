@@ -5,6 +5,32 @@
 - Does confidence-based leakage shrink?
 - Does CF-MIA stay the strongest attack along the whole curve?
 
+## v2 re-run: ε sweep, CF-MIA v2, stronger evasion
+
+**New models (36):** N-FGSM at ε = 1, 6, 12 /255 (8 models each) and TRADES at ε = 2, 4 /255
+(6 models each; TRADES costs ~37 min per model and is trained after N-FGSM).  The report draws the full
+N-FGSM curve (ε = 0, 1, 2, 4, 6, 8, 12, 16) and a TRADES curve (ε = 0, 2, 4, 8).
+**Expected time:** two sessions.
+
+**How to re-run (same Kaggle account as the first run):**
+
+1. The updated code must be on GitHub (the notebook clones `main`), or upload this folder as a Kaggle Dataset.
+2. Open this experiment's notebook.  **Add Input → Your Work → Notebooks →** this notebook, and pick the
+   version whose output says **COMPLETE** (the full run, not the smoke test).  The run copies that output
+   (`results_E5_at_strength`) and reuses every trained model and cached signal in it.
+3. Keep `SMOKE = False` and `PARTIAL = False`, then **Save Version → Save & Run All (Commit)**.
+4. If `STATUS.md` says *NOT FINISHED*, attach the newest version's output the same way and Save Version again.
+5. When `STATUS.md` says **COMPLETE**, download the output.  New in `summary/`: `REPORT.md` §4 (CF-MIA
+   against every existing attack, per target), §5 (ε sweeps, with figures `sweep_*.png`), `sweep.csv`,
+   `evasion.csv` (per-model evasion, fit and member/non-member numbers).
+
+What every v2 run does on top of the first run: (a) adds stronger and black-box evasion to every model
+(PGD-50 with 2 restarts, FGSM, transfer PGD-10 from standard surrogates; a few minutes per model), and
+(b) re-scores every attack with the v2 suite: CF-MIA v2 (calibrated confidence, population-ratio and
+fluctuation features, gradient-boosted combiner), its ablations (`cfmia_conf_*` = without fluctuation,
+`cfmia_fl_*` = fluctuation only) and three equal-query-budget baselines (LiRA offline and RMIA
+online/offline over the same 18 augmented queries).
+
 ## Design
 
 CIFAR-10, ResNet-18, 50 epochs, last-epoch models:

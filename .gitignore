@@ -73,6 +73,8 @@ __MACOSX/
 FMIA_Experiments/*/results_*/models/
 FMIA_Experiments/*/results_*/signals/
 FMIA_Experiments/*/results_*_smoke/
+FMIA_Experiments/results_*/models/
+FMIA_Experiments/results_*/signals/
 
 # Downloaded Kaggle result archives (hundreds of MB; GitHub rejects files > 100 MB)
 results*.zip

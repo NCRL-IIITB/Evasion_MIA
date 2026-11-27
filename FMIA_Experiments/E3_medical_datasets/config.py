@@ -19,13 +19,18 @@ the paper's dataset; multi-label), DermaMNIST, PathMNIST, BloodMNIST.  Victims: 
 standard training (`*_r18_std`) or N-FGSM adversarial training at ε = 4/255 (`*_r18_at`);
 VGG-11 families serve as black-box references.  Population = official train + val (capped at
 30k), each model trains on a random half; the official test split measures accuracy and evasion.
+
+v2 adds an ε sweep: ResNet-18 with N-FGSM at ε ∈ {1, 2, 8}/255 for every dataset (`*_r18_at1`,
+`*_r18_at2`, `*_r18_at8`, eight models each; the existing `*_r18_at` is ε = 4).  Sweep settings
+`SW_*` attack every ε identically: grey-box, 7 references of the target's own recipe, standard and
+ε = 4 ResNet-18 surrogates.
 """
 
 DATASETS = {
-    "chestmnist@64": dict(n_pop=30000, n_test=10000, extract_bs=400, evasion_eps=[1, 4], robust_eps=4),
-    "dermamnist@64": dict(n_pop=None, n_test=None, extract_bs=400, evasion_eps=[1, 4], robust_eps=4),
-    "pathmnist@64": dict(n_pop=30000, n_test=None, extract_bs=400, evasion_eps=[1, 4], robust_eps=4),
-    "bloodmnist@64": dict(n_pop=None, n_test=None, extract_bs=400, evasion_eps=[1, 4], robust_eps=4),
+    "chestmnist@64": dict(n_pop=30000, n_test=10000, extract_bs=400, evasion_eps=[1, 4], robust_eps=4, n_strong=500),
+    "dermamnist@64": dict(n_pop=None, n_test=None, extract_bs=400, evasion_eps=[1, 4], robust_eps=4, n_strong=500),
+    "pathmnist@64": dict(n_pop=30000, n_test=None, extract_bs=400, evasion_eps=[1, 4], robust_eps=4, n_strong=500),
+    "bloodmnist@64": dict(n_pop=None, n_test=None, extract_bs=400, evasion_eps=[1, 4], robust_eps=4, n_strong=500),
 }
 SHORT = {"chestmnist@64": "chest", "dermamnist@64": "derma", "pathmnist@64": "path", "bloodmnist@64": "blood"}
 
@@ -39,6 +44,13 @@ for _ds, _s in SHORT.items():
                              n_models=10, n_sources=2))
         FAMILIES.append(dict(name=f"{_s}_vgg_{_t}", dataset=_ds, arch="vgg11", train=dict(_tr),
                              n_models=6, n_sources=2))
+ORIG_FAMILIES = [f["name"] for f in FAMILIES]
+# v2: ε sweep for the ResNet-18 victims (no sources: they reuse the surrogates above)
+SWEEP_EPS = [1, 2, 8]
+for _ds, _s in SHORT.items():
+    for _e in SWEEP_EPS:
+        FAMILIES.append(dict(name=f"{_s}_r18_at{_e}", dataset=_ds, arch="resnet18", train=dict(method="nfgsm", eps=_e),
+                             n_models=8, n_sources=0))
 # Optional, closest to the paper (DenseNet-121, ImageNet-pretrained) — about 4x the cost of
 # ResNet-18 at 64 px.  Uncomment to add it for ChestMNIST:
 # for _t, _tr in (("std", {}), ("at", AT)):
@@ -76,9 +88,21 @@ def _settings():
             ]
     for x in out:
         x["n_targets"] = 3
+    for ds, s in SHORT.items():                             # ε-sweep settings, one per point
+        for _, F in _sweep(s):
+            out.append(dict(name=f"SW_{F}", access="grey", target=F, refs=[F], sources=[f"{s}_r18_std", f"{s}_r18_at"],
+                            n_targets=3, n_refs=7, detail=False,
+                            note="ε sweep: identical attacker for every ε of this dataset."))
     return out
+
+
+def _sweep(s):
+    pts = [(0, f"{s}_r18_std"), (4, f"{s}_r18_at")] + [(e, f"{s}_r18_at{e}") for e in SWEEP_EPS]
+    return sorted(pts)
 
 
 SETTINGS = _settings()
 SMOKE = dict(n_pop=1500, n_test=500, epochs=2, max_models=5)
-REPORT = {}
+_TITLE = {"chest": "ChestMNIST", "derma": "DermaMNIST", "path": "PathMNIST", "blood": "BloodMNIST"}
+REPORT = {"sweeps": [dict(title=f"{_TITLE[s]} ResNet-18, N-FGSM", points=[(e, F, f"SW_{F}") for e, F in _sweep(s)])
+                     for s in SHORT.values()]}

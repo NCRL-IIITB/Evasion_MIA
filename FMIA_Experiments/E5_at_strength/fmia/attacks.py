@@ -15,11 +15,13 @@ Existing attacks (baselines)
                vector, max, argmax (the paper's "Original MIA")
   lira_off/on  Carlini et al. 2022 — per-example Gaussian likelihood ratio on the
                logit-scaled confidence φ (clean + flip queries), fixed variance;
-               lira_on_pv: per-example variance; lira_aug_on: 18 augmented queries
+               lira_on_pv: per-example variance; lira_aug_on/off: φ averaged over the same
+               18 augmented queries CF-MIA uses (equal query budget)
   rmia_off/on  Zarifzadeh et al. 2024 — Pr(x|θ)/Pr(x) with Pr(x) from the references
                (offline: ½((1+a)·mean_OUT + (1−a)), a tuned on references).  With γ = 1
                the RMIA score is a monotone function of this ratio, so the ranking is
                identical to the pairwise test against population samples z.
+               rmia_aug_on/off: the same on Pr averaged over the 18 augmented queries
   song_adv     Song et al. 2019 — loss threshold on an adversarial example (the
                robustness-based attack designed for adversarially trained models)
   labelonly    Choquette-Choo et al. 2021 — fraction of correct predictions over
@@ -32,14 +34,22 @@ Fluctuation attacks (ours)
   fl_cal_off/on  per-example-calibrated fluctuation of one probe (z-score vs OUT
                references / Gaussian likelihood ratio IN vs OUT)
   fl_gb        GB on all raw fluctuation features (uncalibrated)
-  cfmia_*      CF-MIA, Calibrated multi-probe Fluctuation MIA (the proposed attack):
-               every fluctuation statistic of every allowed probe is calibrated per
-               example against the references (offline z-score or online LLR), and a
-               logistic regression learned on pseudo-target references combines them.
-                 cfmia_fl_off/on   fluctuation statistics only
-                 cfmia_off/on      + the confidence statistics LiRA uses
-                 cfmia_q_on        query-only probes (noise/augmentation, no surrogate
-                                   gradients) + confidence
+  cfmia_*      CF-MIA, Calibrated multi-probe Fluctuation MIA (the proposed attack, v2):
+               per-record statistics are calibrated per example against the reference
+               models (offline z-score vs OUT references, online Gaussian LLR IN vs OUT),
+               and a gradient-boosted combiner, fitted only on references acting as
+               pseudo-targets, merges them.  Feature groups:
+                 conf     LiRA-style confidence φ (clean + flip; mean and minimum over 18 augmentations)
+                 ratio    RMIA-style population ratio Pr(x|θ)/Pr(x) (clean and augmented)
+                 benign   fluctuation under benign queries: spread of φ and Σ|Δp|, KL over
+                          the 18 augmentations; φ drop and Σ|Δp| under the flip
+                 probe    fluctuation under noise / adversarial probes (φ drop, Σ|Δp|, φ spread)
+                 cfmia_on/off        all groups (proposed)
+                 cfmia_fl_on/off     benign + probe fluctuation only
+                 cfmia_conf_on/off   conf + ratio only (ablation: CF-MIA without fluctuation)
+                 cfmia_q_on          conf + ratio + benign + query-only probes (no surrogate
+                                     or white-box gradients)
+                 cfmia_v1_on         first version: conf + probe fluctuation, linear stacking
 """
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -57,8 +67,11 @@ LABELS = {
     "lira_on": "LiRA online (Carlini+ 2022)",
     "lira_on_pv": "LiRA online, per-example variance",
     "lira_aug_on": "LiRA online, 18 augmented queries",
+    "lira_aug_off": "LiRA offline, 18 augmented queries",
     "rmia_off": "RMIA offline (Zarifzadeh+ 2024)",
     "rmia_on": "RMIA online (Zarifzadeh+ 2024)",
+    "rmia_aug_off": "RMIA offline, 18 augmented queries",
+    "rmia_aug_on": "RMIA online, 18 augmented queries",
     "song_adv": "Adversarial-loss threshold (Song+ 2019)",
     "labelonly": "Label-only aug./noise (Choquette-Choo+ 2021)",
     "gradnorm": "Input-gradient norm (white-box)",
@@ -67,20 +80,24 @@ LABELS = {
     "fl_cal_off": "Calibrated fluctuation, offline (best probe)",
     "fl_cal_on": "Calibrated fluctuation, online (best probe)",
     "fl_gb": "Fluctuation features → GB (uncalibrated)",
-    "cfmia_fl_off": "CF-MIA offline, fluctuation only",
-    "cfmia_fl_on": "CF-MIA online, fluctuation only",
+    "cfmia_fl_off": "CF-MIA offline, fluctuation features only",
+    "cfmia_fl_on": "CF-MIA online, fluctuation features only",
+    "cfmia_conf_off": "CF-MIA offline without fluctuation (ablation)",
+    "cfmia_conf_on": "CF-MIA online without fluctuation (ablation)",
     "cfmia_q_on": "CF-MIA online, query-only probes",
+    "cfmia_v1_on": "CF-MIA v1 online (linear stacking, no ratio features)",
     "cfmia_off": "CF-MIA offline (proposed)",
     "cfmia_on": "CF-MIA online (proposed)",
 }
-EXISTING = ["loss", "mentr", "shokri", "lira_off", "lira_on", "lira_on_pv", "lira_aug_on",
-            "rmia_off", "rmia_on", "song_adv", "labelonly", "gradnorm"]
-OURS = ["fmia_paper", "fl_raw", "fl_cal_off", "fl_cal_on", "fl_gb", "cfmia_fl_off", "cfmia_fl_on",
-        "cfmia_q_on", "cfmia_off", "cfmia_on"]
-OFFLINE = {"loss", "mentr", "shokri", "lira_off", "rmia_off", "song_adv", "labelonly", "gradnorm",
-           "fmia_paper", "fl_raw", "fl_cal_off", "fl_gb", "cfmia_fl_off", "cfmia_off"}
-MAIN_ROC = ["loss", "shokri", "lira_on", "lira_off", "rmia_on", "rmia_off", "song_adv",
-            "fmia_paper", "cfmia_on", "cfmia_off", "cfmia_fl_on"]
+EXISTING = ["loss", "mentr", "shokri", "lira_off", "lira_on", "lira_on_pv", "lira_aug_on", "lira_aug_off",
+            "rmia_off", "rmia_on", "rmia_aug_off", "rmia_aug_on", "song_adv", "labelonly", "gradnorm"]
+OURS = ["fmia_paper", "fl_raw", "fl_cal_off", "fl_cal_on", "fl_gb", "cfmia_v1_on", "cfmia_fl_off", "cfmia_fl_on",
+        "cfmia_conf_off", "cfmia_conf_on", "cfmia_q_on", "cfmia_off", "cfmia_on"]
+OFFLINE = {"loss", "mentr", "shokri", "lira_off", "lira_aug_off", "rmia_off", "rmia_aug_off", "song_adv",
+           "labelonly", "gradnorm", "fmia_paper", "fl_raw", "fl_cal_off", "fl_gb", "cfmia_fl_off",
+           "cfmia_conf_off", "cfmia_off"}
+MAIN_ROC = ["loss", "shokri", "lira_on", "lira_off", "lira_aug_on", "rmia_on", "rmia_off", "rmia_aug_on",
+            "song_adv", "fmia_paper", "cfmia_on", "cfmia_off", "cfmia_fl_on", "cfmia_conf_on"]
 
 
 # ─── signal access ────────────────────────────────────────────────────────────
@@ -155,6 +172,18 @@ def fluct_columns(probes):
         if p.startswith(QUERY_PREFIX):
             cols.append((p, "phi_std"))
     return cols
+
+
+BENIGN_COLS = [("augset", "phi_std"), ("augset", "l1"), ("augset", "kl"), ("hflip", "drop"), ("hflip", "l1")]
+
+
+def _key(col):
+    return f"{col[0]}.{'phi' if col[1] == 'drop' else col[1]}"
+
+
+def benign_columns(s, probes):
+    """Fluctuation of the output under the benign queries (augmentations, flip)."""
+    return [c for c in BENIGN_COLS if c[0] in probes and s.has(_key(c))]
 
 
 def column(s, col):
@@ -306,6 +335,66 @@ def rmia_scores(Pt, Pr, Kr, a=None):
     return Pt / np.maximum(px, 1e-12)
 
 
+def tune_rmia_a(Pr, Kr, n_pseudo=4):
+    """RMIA's offline a, chosen by pseudo-target AUC on the references."""
+    best_a, best = 0.5, -1.0
+    for a in np.linspace(0, 1, 11):
+        vals = []
+        for j in spread(len(Pr), n_pseudo):
+            p_j, p_rest, k_rest = _loo(Pr, Kr, j)
+            vals.append(auc(Kr[j], rmia_scores(p_j, p_rest, k_rest, a=a)))
+        s = float(np.nanmean(vals))
+        if s > best:
+            best, best_a = s, float(a)
+    return best_a
+
+
+def _ratio_feats(Pt, Pr, Kr, mode, a_list):
+    """log RMIA ratios; offline mode uses only OUT references (offline a), never IN ones."""
+    F = []
+    for pt, pr, a in zip(Pt, Pr, a_list):
+        if mode == "online":
+            F.append(np.log(np.maximum(rmia_scores(pt, pr, Kr), 1e-12)))
+        F.append(np.log(np.maximum(rmia_scores(pt, pr, Kr, a=a), 1e-12)))
+    return np.stack(F, 1)
+
+
+def _cf_features(Vt, Vr, Kr, Pt, Pr, mode, a_list):
+    F = [calibrate(Vt, Vr, Kr, mode)]
+    if Pt:
+        F.append(_ratio_feats(Pt, Pr, Kr, mode, a_list))
+    return np.clip(np.nan_to_num(np.concatenate(F, 1)), -1e4, 1e4).astype(np.float32)
+
+
+def cf_stack(Vt, Vr, Kr, Pt, Pr, mode, a_list, groups, seed, n_pseudo=8, rows=20000):
+    """CF-MIA v2.  Vt (N, D), Vr (M, N, D): raw statistics; Pt list of (N,), Pr list of (M, N):
+    true-class probabilities for the ratio features.  groups: {name: feature indices} into
+    [calibrated columns..., ratio features...].  Every reference in turn is a pseudo-target
+    (its features computed from the other references only); one gradient-boosted combiner
+    per group is fitted on them and applied to the target.  Returns {name: scores}."""
+    M = len(Vr)
+    if M < 3 or (mode == "online" and M < 4):
+        return {}
+    rng = np.random.default_rng(seed)
+    X, Y = [], []
+    for j in spread(M, n_pseudo):
+        o = [i for i in range(M) if i != j]
+        F = _cf_features(Vr[j], Vr[o], Kr[o], [p[j] for p in Pr], [p[o] for p in Pr], mode, a_list)
+        idx = _rows(rng, len(F), rows)
+        X.append(F[idx])
+        Y.append(Kr[j][idx])
+    X, Y = np.concatenate(X), np.concatenate(Y)
+    Ft = _cf_features(Vt, Vr, Kr, Pt, Pr, mode, a_list)
+    out = {}
+    for name, cols in groups.items():
+        if not cols:
+            continue
+        clf = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, random_state=seed)
+        clf.fit(X[:, cols], Y)
+        out[name] = clf.decision_function(Ft[:, cols])
+    return out
+
+
 # ─── the attack suite ─────────────────────────────────────────────────────────
 
 def run_attacks(target, refs, probes, white_box, multilabel, seed=0, song_probe=None,
@@ -341,28 +430,30 @@ def run_attacks(target, refs, probes, white_box, multilabel, seed=0, song_probe=
     add("shokri", gb_attack(lambda s: _shokri_feats(s, multilabel), target, refs, seed))
     phi_t = phi_avg(target)[:, None]
     phi_r = np.stack([phi_avg(r) for r in refs])[..., None]
+    P_t, P_r, a_list = [], [], []
     if M >= 2:
         add("lira_off", calibrate(phi_t, phi_r, Kr, "offline")[:, 0])
         add("lira_on", calibrate(phi_t, phi_r, Kr, "online")[:, 0])
         add("lira_on_pv", calibrate(phi_t, phi_r, Kr, "online", fixed_var=False)[:, 0])
-        if target.has("augset.phi"):
-            add("lira_aug_on", calibrate(target["augset.phi"][:, None],
-                                         np.stack([r["augset.phi"] for r in refs])[..., None], Kr,
-                                         "online")[:, 0])
+        aug = target.has("augset.phi") and "augset" in probes
+        if aug:
+            at, ar = target["augset.phi"][:, None], np.stack([r["augset.phi"] for r in refs])[..., None]
+            add("lira_aug_on", calibrate(at, ar, Kr, "online")[:, 0])
+            add("lira_aug_off", calibrate(at, ar, Kr, "offline")[:, 0])
         Pt = ptrue_avg(target)
         Pr = np.stack([ptrue_avg(r) for r in refs])
         add("rmia_on", rmia_scores(Pt, Pr, Kr))
-        best_a, best = 0.5, -1.0
-        for a in np.linspace(0, 1, 11):            # tune a on pseudo-target references
-            vals = []
-            for j in spread(M, n_pseudo):
-                p_j, p_rest, k_rest = _loo(Pr, Kr, j)
-                vals.append(auc(Kr[j], rmia_scores(p_j, p_rest, k_rest, a=a)))
-            s = float(np.nanmean(vals))
-            if s > best:
-                best, best_a = s, float(a)
-        info["rmia_a"] = float(best_a)
-        add("rmia_off", rmia_scores(Pt, Pr, Kr, a=best_a), a=float(best_a))
+        best_a = tune_rmia_a(Pr, Kr, n_pseudo)
+        info["rmia_a"] = best_a
+        add("rmia_off", rmia_scores(Pt, Pr, Kr, a=best_a), a=best_a)
+        P_t, P_r, a_list = [Pt], [Pr], [best_a]
+        if aug:
+            Pat, Par = target["augset.ptrue"], np.stack([r["augset.ptrue"] for r in refs])
+            add("rmia_aug_on", rmia_scores(Pat, Par, Kr))
+            a_aug = tune_rmia_a(Par, Kr, n_pseudo)
+            info["rmia_aug_a"] = a_aug
+            add("rmia_aug_off", rmia_scores(Pat, Par, Kr, a=a_aug), a=a_aug)
+            P_t, P_r, a_list = P_t + [Pat], P_r + [Par], a_list + [a_aug]
     if white_box and target.has("self.gradnorm"):
         gr = np.stack([r["self.gradnorm"] for r in refs])
         sgn = 1.0 if pseudo_auc_per_column(-gr[..., None], Kr, None, n_pseudo)[0] >= 0.5 else -1.0
@@ -405,19 +496,35 @@ def run_attacks(target, refs, probes, white_box, multilabel, seed=0, song_probe=
     gb_cols = conf_cols + fl_cols
     add("fl_gb", gb_attack(lambda s: matrix(s, gb_cols), target, refs, seed))
 
-    # CF-MIA
-    add("cfmia_fl_off", stacked(Vt, Vr, Kr, "offline", seed, n_pseudo))
-    add("cfmia_fl_on", stacked(Vt, Vr, Kr, "online", seed, n_pseudo))
+    # CF-MIA v1 (kept for comparison): conf + probe fluctuation, linear stacking
     Ct = matrix(target, conf_cols)
     Cr = np.stack([matrix(r, conf_cols) for r in refs])
-    VtA, VrA = np.concatenate([Ct, Vt], 1), np.concatenate([Cr, Vr], 2)
-    add("cfmia_off", stacked(VtA, VrA, Kr, "offline", seed, n_pseudo))
-    add("cfmia_on", stacked(VtA, VrA, Kr, "online", seed, n_pseudo))
-    q_idx = [i for i, c in enumerate(fl_cols) if is_query_probe(c[0])]
-    if q_idx and len(q_idx) < len(fl_cols):
-        sel = list(range(len(conf_cols))) + [len(conf_cols) + i for i in q_idx]
-        add("cfmia_q_on", stacked(VtA[:, sel], VrA[:, :, sel], Kr, "online", seed, n_pseudo))
-    elif q_idx:
+    add("cfmia_v1_on", stacked(np.concatenate([Ct, Vt], 1), np.concatenate([Cr, Vr], 2), Kr, "online",
+                               seed, n_pseudo))
+
+    # CF-MIA v2: columns = conf | benign | probe fluctuation, then the ratio features
+    ben_cols = benign_columns(target, probes)
+    conf2 = conf_cols + ([("augset", "phi_min")] if "augset" in probes and target.has("augset.phi_min") else [])
+    cols = conf2 + ben_cols + fl_cols
+    VtC = matrix(target, cols)
+    VrC = np.stack([matrix(r, cols) for r in refs])
+    nc, nb, nf = len(conf2), len(ben_cols), len(fl_cols)
+    i_conf, i_ben, i_fl = list(range(nc)), list(range(nc, nc + nb)), list(range(nc + nb, nc + nb + nf))
+    i_q = [nc + nb + i for i, c in enumerate(fl_cols) if is_query_probe(c[0])]
+    n_stack = min(M, 8)
+    info["cfmia"] = {"conf": [f"{p}|{k}" for p, k in conf2], "benign": [f"{p}|{k}" for p, k in ben_cols],
+                     "probe": names, "ratio": len(P_t), "n_pseudo": n_stack}
+    for mode, sfx in (("online", "on"), ("offline", "off")):
+        n_ratio = len(P_t) * (2 if mode == "online" else 1)
+        i_ratio = list(range(len(cols), len(cols) + n_ratio))
+        groups = {f"cfmia_{sfx}": i_conf + i_ben + i_fl + i_ratio,
+                  f"cfmia_fl_{sfx}": i_ben + i_fl,
+                  f"cfmia_conf_{sfx}": i_conf + i_ratio}
+        if mode == "online" and i_q and len(i_q) < nf:
+            groups["cfmia_q_on"] = i_conf + i_ben + i_q + i_ratio
+        for name, sc in cf_stack(VtC, VrC, Kr, P_t, P_r, mode, a_list, groups, seed, n_stack).items():
+            add(name, sc)
+    if not (i_q and len(i_q) < nf):
         info["cfmia_q_on"] = "same as cfmia_on (only query probes allowed)"
     return res, info
 
